@@ -24,13 +24,15 @@ input: 문제 텍스트 | 파일 경로 | `exams/<name>.md Q<n>` | 주제 키워
 2. 커리큘럼 판정: 아래 "출제 범위" 기준으로 `2025+` 또는 `pre-2025` 로 표시한다. 확실하지 않으면 `pre-2025?`. pre-2025 면 지금 시험에서 어떻게 바뀌었는지 한 줄 덧붙인다.
 3. id: `qNN-slug`. NN 은 `.cka/q*`, `.cka/study/q*`(웹 스터디 모드에서 풀다 둔 문제), `.cka/archive/q*` 폴더 번호를 합친 최댓값 + 1 (없으면 01). 다른 문제와 번호가 겹치지 않게 한다.
 4. `.cka/<id>/` 에 파일을 만든다.
-   - `problem.md`: frontmatter (`id`, `curriculum`, `domain`, `weight`) + 문제 원문 + 요구사항 체크리스트.
+   - `problem.md`: frontmatter (`id`, `curriculum`, `domain`, `weight`) + 문제 원문 + 요구사항 체크리스트. 체크리스트의 줄은 하나하나 원문 문장에 대응해야 한다. 원문에 없는 확인(예: 원문은 "골라서 배포"만 시키는데 "배포 뒤 통신이 된다")은 체크리스트에 넣지 않고, 필요하면 해설에 실전 팁으로 쓴다.
    - `state.json`: 풀이 시작 시점의 가상 상태. 관련 리소스만 넣고, 고장은 증상만 넣는다. `meta.mode` 는 `practice` (모의고사면 `exam`).
      - 클러스터, 노드, kubeadm 패키지 버전은 `<plugin_root>/skills/cka-rules/references/kubectl/VERSION` 의 마이너 버전을 따른다 (패치는 골라도 된다). 업그레이드 문제처럼 다른 버전이 필요하면 VERSION 기준으로 한 단계 아래에서 시작한다.
      - 문제를 붙여넣은 경우에도 `<plugin_root>/skills/cka-rules/references/problem-types.md` 에서 같은 유형을 찾아 "함정" 칸이 재현되도록 환경을 만든다. 예: Ingress 문제면 IngressClass 를 두되 default 로 표시하지 않아서 `ingressClassName` 이 없으면 라우팅되지 않게 한다. 실제 시험 환경이 흔히 그렇듯, 빠뜨리면 조용히 실패하는 조건을 살려 둔다.
      - 환경 파일: 모의고사면 `.cka/exam.json` 의 `setup`, 시험 파일 문항 하나(`exams/<name>.md Q<n>`)면 같은 폴더의 `<name>.setup.md`(있을 때). 그 파일을 Read 해서 `## Q<n>` 절(n = 문항 번호)의 환경 스크립트가 만들었을 결과를 초기 상태로 옮긴다. **스크립트는 실행하지 않는다.** `kubectl apply` 한 리소스, `sed` 로 바꾼 파일 내용, 멈춘 서비스를 state.json 에 그대로 반영하고, 고장의 원인은 answer-key "숨은 원인" 에 쓴다. 스크립트가 안 다룬 부분(노드, 기본 리소스)은 SKILL 기본값으로 채우고, 위 "함정" 보다 스크립트를 앞세운다. 절이 없거나 "LabSetUp.bash 없음" 이면 문제 원문으로 만든다.
      - 문제를 풀 때 읽거나 고칠 설정 파일(static pod 매니페스트, kubelet config, kubeconfig, CNI 설정, 문제에 나온 YAML 등)은 `hosts.<host>.files` 에 실제 내용 전체를 넣는다. `<text: 설명>` 으로 두지 않는다. 풀이에 쓰는 값(예: `--cluster-cidr`, `--etcd-servers`, 인증서 경로)은 state 의 다른 곳(노드 `spec.podCIDR`, kube-proxy 설정, 객체)과 같은 값으로 맞춘다.
      - 함정은 환경 조건으로만 둔다. 원문에 없는 요구사항을 새로 만들지 않고, 조회 명령(`get`, `describe`, `cat` 등)으로 발견할 수 있는 조건이어야 한다. 원문만 보고 풀 수 없게 만드는 함정은 넣지 않는다.
+     - 모범 답안은 원문이 시킨 동작만으로 쓴다. 원문이 시키지 않은 변경(라벨 추가, 주어진 YAML 수정 등)을 해야만 통과하는 루브릭 항목은 만들지 않는다. 출처 환경 때문에 원문대로 해도 의도한 결과가 나오지 않으면(예: 정책이 기대하는 라벨이 setup 에 없음) 원문 동작 기준으로 채점하고, 그 사실은 해설에 쓴다.
+     - 문제 파일과 같은 폴더에 `<name>.answers.md` 가 있으면 그 `## Q<n>` 절을 Read 해서, 그 풀이만 적용한 결과로 루브릭이 전부 PASS 인지 확인한다. 안 되면 루브릭을 원문 쪽에 맞춘다.
    - `state.init.json`: state.json 과 같은 내용.
    - `history.md`: `# history <id>` 한 줄.
    - `answer-key.md`: 아래 형식.
@@ -69,6 +71,7 @@ kubectl expose deploy web -n prod --name web-svc --port 80 --target-port 8080
 
 - 최종 상태만 본다. 명령을 비교하지 않는다. imperative 로 풀든 YAML 로 풀든 결과 상태가 같으면 정답이다.
 - **결과 상태 항목을 반드시 넣는다.** 리소스가 있고 필드가 맞는지만 보지 말고, 문제가 요구한 결과가 실제로 성립하는지 본다. 예: "node01 에 스케줄됨" 이면 Pod 의 `spec.nodeName`, taint 를 요구하면 노드의 taint key/value/effect, `curl` 확인이 있으면 그 요청이 성공할 조건 (Ingress 의 class, backend 서비스와 포트, Service endpoints), PVC 면 `status.phase` 가 Bound. 이런 항목은 배점을 크게 둔다.
+- 결과 상태 항목도 **원문 문장이 요구한 결과만** 본다. 원문이 "주어진 것 중 골라 배포하라"처럼 동작만 시키면 그 동작의 결과(고른 객체가 있고 다른 후보는 없음)를 채점하고, 원문이 요구하지 않은 동작 확인(통신 성공 등)은 루브릭에 넣지 않는다.
 - 문제에 확인 명령(`curl`, `nslookup`, `auth can-i` 등)이 있으면, 그 명령이 성공하려면 어떤 상태여야 하는지를 루브릭 항목으로 옮긴다.
 - `path` 는 state.json 키 배열이다. SKILL 의 객체 키, 필드 위치 규칙을 그대로 따른다.
 - `op`
