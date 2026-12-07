@@ -14,7 +14,7 @@ window.ResumeUI = class {
         const card = document.createElement('section'); card.className = 'resume-card';
         const title = document.createElement('h3'); title.textContent = `이어서 풀기 · ${first.title}`;
         const text = document.createElement('p');
-        text.textContent = `현재 Q${state.exam.current} · 남은 시간 ${Math.ceil(state.timing.remaining / 60)}분 · 마지막 활동 ${new Date(saved.events.at(-1).t).toLocaleString('ko-KR')}`;
+        text.textContent = `현재 Q${state.exam.current} · ${Number.isFinite(state.timing.remaining) ? `남은 시간 ${Math.ceil(state.timing.remaining / 60)}분` : `시간 제한 없음 · 누적 ${Math.round(state.timing.elapsed / 60)}분`} · 마지막 활동 ${new Date(saved.events.at(-1).t).toLocaleString('ko-KR')}`;
         const resume = document.createElement('button'); resume.textContent = '이어서 풀기'; resume.className = 'primary';
         resume.onclick = () => this.onResume(saved);
         const discard = document.createElement('button'); discard.textContent = '버리고 새로 시작';

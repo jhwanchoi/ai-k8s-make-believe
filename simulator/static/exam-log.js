@@ -37,7 +37,9 @@ window.ExamLog = class {
       }
     }
     const elapsed = (spent + (since === null ? 0 : Math.max(0, now - since))) / 1000;
-    return {elapsed, remaining: Math.max(0, events[0].minutes * 60 - elapsed), paused: since === null, ended};
+    // minutes 0 = 시간 제한 없음: 남은 시간은 끝이 없고 elapsed 가 누적 풀이 시간이다
+    const remaining = events[0].minutes ? Math.max(0, events[0].minutes * 60 - elapsed) : Infinity;
+    return {elapsed, remaining, paused: since === null, ended};
   }
   static terminal(n, host) {
     return {n, host, entries: [], history: [], draft: '', historyIndex: 0, savedDraft: '', phase: 'idle', status: ''};
@@ -75,7 +77,7 @@ window.ExamLog = class {
       if (e.type === 'end') exam.ended = true;
     }
     const timing = this.timing(events, now);
-    exam.ends_at = now / 1000 + timing.remaining;
+    exam.ends_at = Number.isFinite(timing.remaining) ? now / 1000 + timing.remaining : null;
     return {exam, questions, preferences, timing};
   }
   constructor({log = '', onError = () => {}, storageDisabled = false, key = null, expected = undefined, onConflict = () => {}} = {}) {

@@ -755,8 +755,8 @@ def make_handler(practice, claude, exams, port, browser_url=None):
 
         def start(self, body):
             minutes = body.get("minutes")
-            if not isinstance(minutes, int) or not 1 <= minutes <= 360:
-                raise ValueError("시험 시간은 1~360분 정수로 입력하세요.")
+            if not isinstance(minutes, int) or isinstance(minutes, bool) or not 0 <= minutes <= 360:
+                raise ValueError("시험 시간은 0~360분 정수로 입력하세요(0 = 시간 제한 없음).")
             if exams.plugin_exam() or (practice / ".cka" / "current").exists():
                 raise ValueError("연습 폴더에 진행 중인 문제나 시험이 있습니다. 먼저 끝내거나 정리하세요.")
             file = body.get("file") or {}
@@ -779,10 +779,11 @@ def make_handler(practice, claude, exams, port, browser_url=None):
             if not plugin:
                 raise RuntimeError("시험을 시작하지 못했습니다(.cka/exam.json 없음).")
             started = int(plugin.get("started_at") or time.time())
-            plugin["ends_at"] = started + minutes * 60  # UI 에서 고른 시간으로 맞춘다
+            ends_at = started + minutes * 60 if minutes else None  # UI 에서 고른 시간, 0 이면 제한 없음(null)
+            plugin["ends_at"] = ends_at
             (practice / ".cka" / "exam.json").write_text(json.dumps(plugin, ensure_ascii=False, indent=1))
             exams.meta_file.write_text(json.dumps({"file": path.name, "minutes": minutes, "started_at": started,
-                                                   "ends_at": started + minutes * 60, "ended": False}))
+                                                   "ends_at": ends_at, "ended": False}))
             self._json(200, exams.summary())
 
         def goto(self, body):
@@ -1214,6 +1215,25 @@ def _selftest():
             assert state["hosts"]["cp"]["files"]["/root/d.yaml"] == "kind: Service\n" and state["meta"]["cmd_count"] == 3
             hist = (cka / "q01" / "history.md").read_text()
             assert "$ vim /root/d.yaml" in hist and 'files["/root/d.yaml"] 저장 (14 bytes)' in hist
+            # 0분 = 시간 제한 없음: ends_at 은 null 이고, 아주 오래 지나도 저장이 막히지 않는다
+            (cka / "current").unlink()
+            (cka / "exam.json").unlink()
+            fake.run = lambda kind, prompt, on_line=None: (cka / "exam.json").write_text(json.dumps(
+                {"started_at": 1, "ends_at": 7201, "current": 1, "problems": [{"n": 1, "id": "q01"}]}))
+            exam_text = "# T\n\n## Q1\ndomain: Storage\nweight: 100\n\n문제\n"
+            post = lambda path, body: urllib.request.urlopen(urllib.request.Request(
+                f"{base}{path}", method="POST", headers={"Content-Type": "application/json", "X-Sim": "1"},
+                data=json.dumps(body).encode()))
+            summary = json.loads(post("/api/exam/start", {"file": {"name": "t.md", "text": exam_text}, "minutes": 0}).read())
+            assert summary["ends_at"] is None and json.loads((cka / "exam.json").read_text())["ends_at"] is None
+            assert json.loads((cka / "server-exam.json").read_text())["ends_at"] is None
+            (cka / "current").write_text("q01")
+            assert post("/api/file", {"host": "cp", "path": "d.yaml", "text": "x\n", "editor": "vim"}).status == 200
+            try:
+                post("/api/exam/start", {"file": {"name": "t.md", "text": exam_text}, "minutes": -1})
+                raise AssertionError("음수 시간은 거부해야 한다")
+            except urllib.error.HTTPError as e:
+                assert e.code == 400
         finally:
             srv.shutdown()
             srv.server_close()

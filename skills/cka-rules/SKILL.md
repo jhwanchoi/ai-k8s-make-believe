@@ -118,7 +118,7 @@ CKA_HISTORY_EOF
 ## 명령 처리 (/ai-k8s-make-believe:cka, "$ ..." 입력)
 
 1. `.cka/current` 로 id 를 찾는다. 없으면 `/ai-k8s-make-believe:cka-load` 를 안내하고 끝낸다.
-2. `.cka/exam.json` 이 있으면 `date +%s` 를 `ends_at` 과 비교한다. 시간이 지났으면 명령을 받지 않고 `/ai-k8s-make-believe:cka-exam end` 를 안내한다.
+2. `.cka/exam.json` 이 있으면 `date +%s` 를 `ends_at` 과 비교한다(`ends_at` 이 `null` 이면 시간 제한 없음, 건너뛴다). 시간이 지났으면 명령을 받지 않고 `/ai-k8s-make-believe:cka-exam end` 를 안내한다.
 3. `state.json` 을 Read 한다. 입력 첫 줄이 `# terminal=<n> host=<host>` 이면 (웹 시뮬레이터 서버가 붙인다) 그 줄은 명령이 아니다. `meta.host` 가 다르면 먼저 그 host 로 바꾸고, 나머지 줄을 명령으로 처리한다.
 4. 여러 줄이면 한 줄씩 차례로, 실제 도구처럼 해석한다.
    - kubectl(`k` 포함) 명령은 시뮬레이션 전에 `${CLAUDE_PLUGIN_ROOT}/skills/cka-rules/references/kubectl/` 에서 그 명령의 파일 하나만 Read 한다. 명령 경로를 `_` 로 이은 이름이다 (`kubectl create deployment` → `kubectl_create_deployment.md`). 없으면 상위 명령 파일을 읽는다. 전역 플래그는 `kubectl.md` 에 있고 필요할 때만 읽는다. 이 대화에서 이미 읽은 파일은 다시 읽지 않는다.
