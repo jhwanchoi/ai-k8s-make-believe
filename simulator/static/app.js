@@ -203,7 +203,7 @@
     const key = window.ExamLog.findKey(file.text);
     let storageDisabled = false;
     try { window.ExamLog.archive(key); } catch { storageDisabled = true; }
-    const expected = localStorage.getItem(key), minutes = Math.max(1, Math.ceil((current.ends_at - Date.now() / 1000) / 60));
+    const expected = localStorage.getItem(key), minutes = current.ends_at == null ? 0 : Math.max(1, Math.ceil((current.ends_at - Date.now() / 1000) / 60));
     exam = current; ownershipLost = false;
     eventLog = new window.ExamLog({onError: storageNotice, storageDisabled, key, expected, onConflict: loseOwnership});
     eventLog.append('start', {title: exam.title, problemText: file.text, minutes});
@@ -286,11 +286,19 @@
   }
   function tick() {
     if (!exam || exam.ended) return;
+    const clock = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    if (!eventLog.events[0].minutes) {  // 시간 제한 없음: 누적 풀이 시간만 보이고 잠그지 않는다
+      const spent = Math.floor(window.ExamLog.timing(eventLog.events).elapsed);
+      $('time-fill').style.width = '100%'; $('time-progress').className = 'time-progress';
+      $('time-progress').setAttribute('aria-valuenow', 100);
+      $('timer').textContent = `시간 제한 없음 · 누적 ${clock(spent)}`;
+      return;
+    }
     const seconds = Math.ceil(eventLog.remaining());
     const ratio = Math.max(0, Math.min(100, seconds / (eventLog.events[0].minutes * 60) * 100));
     $('time-fill').style.width = `${ratio}%`;
     $('time-progress').setAttribute('aria-valuenow', Math.round(ratio));
-    $('timer').textContent = `${Math.ceil(seconds / 60)} minutes · ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+    $('timer').textContent = `${Math.ceil(seconds / 60)} minutes · ${clock(seconds)}`;
     $('time-progress').className = 'time-progress ' + (seconds <= 300 ? 'critical' : seconds <= 600 ? 'warn' : '');
     if (!seconds && !expired) {
       expired = true; eventLog.pause(); clearInterval(timer); setBusy(busy, occupied() ? '진행 중 응답을 마무리하고 있습니다.' : '');

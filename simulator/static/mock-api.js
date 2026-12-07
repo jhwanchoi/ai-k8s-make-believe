@@ -107,9 +107,11 @@ archive 네임스페이스에 데이터를 보관할 PVC와 Pod를 만드세요.
     try { await delay(); return fn(); } finally { active = false; }
   }
   function summary() {
-    if (exam && clock) exam.ends_at = Date.now() / 1000 + clock.remaining();
+    if (exam && clock) exam.ends_at = Number.isFinite(clock.remaining()) ? Date.now() / 1000 + clock.remaining() : null;
     return exam ? copy(exam) : null;
   }
+  // ends_at null = 시간 제한 없음
+  const expiredNow = () => clock ? clock.remaining() <= 0 : exam.ends_at != null && Date.now() / 1000 >= exam.ends_at;
   function running() {
     if (!exam || exam.ended) throw Error('진행 중인 시험이 없습니다.');
   }
@@ -142,19 +144,19 @@ archive 네임스페이스에 데이터를 보관할 PVC와 Pod를 만드세요.
     getExam: () => exclusive(() => summary()),
     // POST /api/exam/start {file, answers?, minutes}: answers stay private until endExam.
     startExam: ({file, answers = null, minutes}) => exclusive(() => {
-      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 360) throw Error('시험 시간은 1~360분 정수로 입력하세요.');
+      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 360) throw Error('시험 시간은 0~360분 정수로 입력하세요(0 = 시간 제한 없음).');
       const parsed = parseFile(file.text);
       const parsedAnswers = answers ? parseAnswers(answers.text) : null;
       answerBook = parsedAnswers; clock = null;
       const started_at = Math.floor(Date.now() / 1000);
       parsed.problems.forEach(p => { p.visited = p.n === 1; p.meta = {submitted: false}; });
-      exam = {...parsed, started_at, ends_at: started_at + minutes * 60, current: 1, ended: false};
+      exam = {...parsed, started_at, ends_at: minutes ? started_at + minutes * 60 : null, current: 1, ended: false};
       return summary();
     }),
     // POST /api/exam/goto {n}
     gotoExam: ({n}) => exclusive(() => {
       running();
-      if ((clock ? clock.remaining() <= 0 : Date.now() / 1000 >= exam.ends_at)) throw Error('시험 시간이 만료되었습니다.');
+      if (expiredNow()) throw Error('시험 시간이 만료되었습니다.');
       if (!Number.isInteger(n) || n < 1 || n > exam.problems.length) throw Error('문항 번호가 범위를 벗어났습니다.');
       exam.current = n;
       exam.problems[n - 1].visited = true;
@@ -163,7 +165,7 @@ archive 네임스페이스에 데이터를 보관할 PVC와 Pod를 만드세요.
     // POST /api/submit: exam-mode grading never reveals scores or correctness.
     submit: () => exclusive(() => {
       running();
-      if ((clock ? clock.remaining() <= 0 : Date.now() / 1000 >= exam.ends_at)) throw Error('시험 시간이 만료되었습니다.');
+      if (expiredNow()) throw Error('시험 시간이 만료되었습니다.');
       exam.problems[exam.current - 1].meta.submitted = true;
       return {message: '제출 기록됨', exam: summary()};
     }),
@@ -173,7 +175,7 @@ archive 네임스페이스에 데이터를 보관할 PVC와 Pod를 만드세요.
       active = true;
       try {
         running();
-        if ((clock ? clock.remaining() <= 0 : Date.now() / 1000 >= exam.ends_at)) throw Error('시험 시간이 만료되었습니다.');
+        if (expiredNow()) throw Error('시험 시간이 만료되었습니다.');
         await delay();
         if (text.trim() === 'demo-error') throw Error('목업 연결이 끊겼습니다. 입력은 보존되었습니다. 다시 실행하세요.');
         const p = exam.problems[exam.current - 1];
