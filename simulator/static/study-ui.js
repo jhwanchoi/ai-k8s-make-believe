@@ -73,10 +73,29 @@ window.StudyUI = {
       $('study-hint').textContent = c ? `다음 힌트 (${Math.min(c.hint_level + 1, 4)}/4)` : '다음 힌트';
       terminals.lock(ended);
     }
-    function addFeed(kind, text) {
-      const item = el('article', undefined, `study-entry ${kind}`);
-      item.append(el('h3', {hint: '힌트', submit: '채점', giveup: '포기 · 해설', load: '출제'}[kind] || kind), el('pre', text));
-      $('study-feed').append(item); item.scrollIntoView({block: 'nearest'});
+    // grader 반환값(마크다운) 한 건: 맨 위 한 줄 요약(결과 · 점수 · 힌트 단계), 자세한 내용은 접어 둔다. 최신이 맨 위.
+    function addFeed(kind, text, latest = true) {
+      const {verdict, body, extras} = window.StudyUI.parse(text);
+      const hint = (text.match(/\(힌트 (\d)\/4\)/) || [])[1];
+      const score = (text.match(/(\d+)\s*\/\s*(\d+)\s*점/) || text.match(/점수[^\d]{0,8}(\d+)\s*\/\s*(\d+)/) || []).slice(1, 3);
+      const passed = kind === 'submit' && /정답입니다|문제를 종료/.test(text);
+      const item = el('details', undefined, `study-entry ${kind}${passed ? ' pass' : ''}`);
+      const summary = el('summary');
+      summary.append(el('span', {hint: '힌트', submit: passed ? '정답' : '채점', giveup: '해설'}[kind] || kind, 'study-tag'));
+      if (score.length) summary.append(el('span', `${score[0]}/${score[1]}`, 'study-score'));
+      if (hint) summary.append(el('span', `힌트 ${hint}/4`, 'study-score'));
+      summary.append(el('span', verdict, 'study-verdict'));
+      const content = el('div', undefined, 'study-md'); content.innerHTML = body;
+      item.append(summary, content);
+      for (const x of extras) {
+        const sub = el('details', undefined, 'study-sub'), head = el('summary', x.title);
+        const box = el('div', undefined, 'study-md'); box.innerHTML = x.html;
+        sub.append(head, box); item.append(sub);
+      }
+      if (latest) for (const other of $('study-feed').children) other.open = false;
+      item.open = latest;
+      $('study-feed').prepend(item);
+      if (latest) item.scrollIntoView({block: 'nearest'});
     }
 
     function studyLayout(on) {
@@ -101,7 +120,7 @@ window.StudyUI = {
       $('metadata').textContent = `${c.domain} · 배점 ${c.weight}% · 스터디 모드 (시간 제한 없음)`;
       $('problem').textContent = c.text;
       $('study-feed').replaceChildren();
-      for (const f of c.feed) addFeed(f.kind, f.text);
+      c.feed.forEach((f, i) => addFeed(f.kind, f.text, i === c.feed.length - 1));
       terminals.reset(); terminals.show({n: c.n, host: c.host, context: c.context, contexts: c.contexts});
       done(''); terminals.focus();
       notice('스터디 모드 · 시간 제한 없음. 막히면 「다음 힌트」, 다 풀면 「채점」.');
@@ -119,12 +138,12 @@ window.StudyUI = {
     $('study-hint').onclick = () => {
       const level = (data?.current?.hint_level || 0) + 1;
       if (level >= 4 && !window.confirm('4단계 힌트는 정답(모범 답안)을 공개하고 문제를 끝냅니다. 열까요?')) return;
-      return call('hint', 'studyHint', `힌트 ${Math.min(level, 4)}단계를 받는 중`);
+      return call('hint', 'studyHint', `힌트 ${Math.min(level, 4)}단계 생성 중`);
     };
-    $('study-submit').onclick = () => call('submit', 'studySubmit', '채점하는 중 (시뮬레이션 검토 포함, 1~2분)');
+    $('study-submit').onclick = () => call('submit', 'studySubmit', '채점 중 (시뮬레이션 검토 포함, 1~2분)');
     $('study-giveup').onclick = () => {
       if (!window.confirm('포기하고 모범 답안 · 해설을 볼까요? 오답 노트에 남습니다.')) return;
-      return call('giveup', 'studyGiveup', '해설을 준비하는 중');
+      return call('giveup', 'studyGiveup', '해설 생성 중');
     };
     async function backToList() {
       if (busy) return;
@@ -146,5 +165,56 @@ window.StudyUI = {
     let saved = null;
     try { saved = localStorage.getItem('k12s-mode'); } catch { /* 기본은 모의고사 */ }
     setMode(saved === 'study');
+  },
+  parse(text) {
+    const esc = t => t.replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const inline = t => esc(t)
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    const plain = t => t.replace(/\*\*|`/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').trim();
+    const sections = [[]];  // --- 로 나눈 덩어리마다 블록 목록
+    const lines = text.replace(/\r/g, '').split('\n');
+    let para = null, list = null;
+    const blocks = () => sections[sections.length - 1];
+    const close = () => { para = null; list = null; };
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i], fence = line.match(/^(`{3,})/);
+      if (fence) {
+        const code = [];
+        for (i++; i < lines.length && !lines[i].startsWith(fence[1]); i++) code.push(lines[i]);
+        close(); blocks().push({html: `<pre><code>${esc(code.join('\n'))}</code></pre>`}); continue;
+      }
+      if (/^\s*-{3,}\s*$/.test(line)) { close(); sections.push([]); continue; }
+      if (!line.trim()) { close(); continue; }
+      const head = line.match(/^#{1,6}\s+(.*)/);
+      if (head) { close(); blocks().push({html: `<h4>${inline(head[1])}</h4>`, title: plain(head[1])}); continue; }
+      const item = line.match(/^\s*(?:[-*]|(\d+)\.)\s+(.*)/);
+      if (item) {
+        const tag = item[1] ? 'ol' : 'ul';
+        if (!list || list.tag !== tag) { list = {tag, items: []}; para = null; blocks().push(list); }
+        list.items.push(item[2]); continue;
+      }
+      if (list && /^\s{2,}\S/.test(line)) { list.items[list.items.length - 1] += ' ' + line.trim(); continue; }
+      if (para) para.lines.push(line.trim());
+      else { list = null; para = {lines: [line.trim()]}; blocks().push(para); }
+    }
+    const html = b => b.html || (b.tag ? `<${b.tag}>${b.items.map(x => `<li>${inline(x)}</li>`).join('')}</${b.tag}>` : `<p>${b.lines.map(inline).join('<br>')}</p>`);
+    const first = sections[0], lead = first.findIndex(b => b.lines);
+    const verdict = lead >= 0 ? plain(first[lead].lines.join(' ')).slice(0, 140) : '';
+    // 제목(#) 앞은 바로 보이고, 제목마다 그 아래를 접는 묶음으로 만든다
+    let body = '', group = null;
+    const flush = () => { if (group) body += `<details class="study-sub"><summary>${esc(group.title)}</summary>${group.parts.join('')}</details>`; group = null; };
+    first.forEach((b, i) => {
+      if (i === lead) return;
+      if (b.title !== undefined && b.html.startsWith('<h4>')) { flush(); group = {title: b.title, parts: []}; return; }
+      if (group) group.parts.push(html(b)); else body += html(b);
+    });
+    flush();
+    const extras = sections.slice(1).filter(sec => sec.length).map(sec => {
+      const t = sec.find(b => b.title) || sec.find(b => b.lines);
+      return {title: t ? (t.title || plain(t.lines[0])).slice(0, 80) : '추가 내용', html: sec.map(html).join('')};
+    });
+    return {verdict, body, extras};
   },
 };
