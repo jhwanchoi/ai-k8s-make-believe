@@ -43,6 +43,10 @@ flowchart LR
 | POST /api/exam/goto {n} | gotoExam() | 플러그인 `cka-exam goto` |
 | POST /api/submit | submit() | 플러그인 `cka-submit` (모의고사는 "제출 기록됨"만) |
 | POST /api/exam/end | endExam() | 플러그인 `cka-exam end`, 리포트 · 풀이(이때만) |
+| GET /api/study | study() | 스터디 문항 목록(시험 파일별 · 상태 · 기록)과 푸는 중인 문제 |
+| POST /api/study/start {file, n} | studyStart() | 풀다 둔 문제면 이어 풀기, 아니면 플러그인 `cka-load exams/<file> Q<n>`. 푸는 중인 다른 문제는 `.cka/study/` 로 옮겨 둔다 |
+| POST /api/study/leave | studyLeave() | 푸는 중인 문제를 `.cka/study/` 로 옮겨 둔다 |
+| POST /api/study/hint · submit · giveup | studyHint() · studySubmit() · studyGiveup() | 플러그인 `cka-hint` · `cka-submit` · `cka-giveup`. 반환값을 문제의 `study-feed.jsonl` 에 쌓고, 끝나면 `.cka/study-log.jsonl` 에 한 줄 |
 
 POST 는 `X-Sim: 1` 헤더와 Host 가 127.0.0.1/localhost 인 요청만 받는다. 이유: 다른 사이트가 브라우저를 통해 로컬 서버를 부르지 못하게 한다.
 
@@ -270,3 +274,12 @@ API 계약: `resumeExam({log, answers?})`는 JSONL과 재선택 풀이를 받고
 - 지난 차시는 "▸ 지난 차시 N회 · 최근 X% 합격/불합격  자세히" 한 줄로 접어 두고, 누르면 문항별 표가 펼쳐진다(높이 제한, 안에서 스크롤).
 - 주 동작 하나만 크게 둔다: 이어 풀 수 있으면 "N차시 이어서 풀기 →", 아니면 "N차시 새로 시작 →". 브라우저 로그를 버리는 "버리고 N차시 새로 시작"은 작은 빨간 글자 버튼이다. 서버 모드에서 "이어서 풀기"는 서버에 같은 시험이 진행 중일 때만 보인다.
 - "또는" 구분선 아래에 [예시 문제로 시작]을 둔다.
+
+## 11. 스터디 모드
+
+- 시작 카드 위의 [모의고사 | 스터디] 토글로 모드를 고른다(마지막 선택은 localStorage). 이유: 같은 연습 폴더 · 시험 파일을 두 방식으로 푼다.
+- 스터디 목록: 시험 파일마다 접는 묶음, 문항 한 줄에 번호 · 도메인 · 첫 줄 제목 · 상태(안 풂, 풀이 중, 맞음 · 포기 · 정답 공개와 횟수) · [풀기 | 이어서 | 다시 풀기]. 푸는 중인 문제가 있으면 맨 위에 「풀던 문제」 카드. 모의고사가 진행 중이면 스터디를 열 수 없다고 알린다.
+- 스터디 화면은 모의고사 화면(문제 · 터미널 · Firefox)을 그대로 쓰고, 타이머 · 문항 이동 · 메모 · Exam 메뉴 대신 [다음 힌트 (n/4)] [채점] [포기] [목록으로]를 둔다. 힌트 · 채점 · 해설은 문제 아래에 쌓는다. 이유: 실전과 같은 화면에서 막힌 곳만 도움을 받는다.
+- 힌트 4단계와 포기는 정답을 공개하므로 확인 창을 띄운다. 문제가 끝나면(정답 · 힌트 4 · 포기) [다음 문항] [목록으로].
+- 시간 제한이 없다. 다른 문항으로 가거나 목록으로 나가면 풀던 문제는 `.cka/study/<id>/` 에 그대로 남고, 다시 고르면 출제 없이 이어 푼다. 모의고사를 시작할 때도 풀던 스터디 문제는 옮겨 둔다. 다시 열면 터미널 화면은 비어 있지만 가상 상태와 명령 기록(history.md)은 남아 있다.
+- 기록: 끝난 문제마다 `.cka/study-log.jsonl` 에 `{at, exam, n, id, result(맞음 · 포기 · 정답 공개), attempts, hint_level}` 한 줄. 모의고사 차시 기록(`exam-attempts.jsonl`)과 섞지 않는다.

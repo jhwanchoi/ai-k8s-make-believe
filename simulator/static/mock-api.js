@@ -205,7 +205,48 @@ archive 네임스페이스에 데이터를 보관할 PVC와 Pod를 만드세요.
       const problems = exam.problems.map((p, i) => ({...p, score: +(p.weight * ratios[i % 3]).toFixed(2), answer: answerBook?.find(a => a.n === p.n) || null}));
       const total = +problems.reduce((s, p) => s + p.score, 0).toFixed(2);
       return {path: 'mock/exam-report.md', hasAnswers: answerBook !== null, mock: true, total, passed: total >= 66, problems};
-    })
+    }),
+    // 스터디 모드 목업: 예시 문제 파일 하나, 힌트 · 채점은 고정 문구. 명령은 모의고사와 같은 목업 셸을 쓴다(exam 을 그 문항으로 둔다)
+    study: () => exclusive(() => studyView()),
+    studyStart: ({file, n}) => exclusive(() => {
+      const parsed = parseFile(example), p = parsed.problems[n - 1];
+      if (file !== 'mock-01.md' || !p) throw Error('문항을 찾지 못했습니다.');
+      if (!study.items[n]) study.items[n] = {hint_level: 0, attempts: 0, feed: []};
+      study.current = n; clock = null; answerBook = null;
+      parsed.problems.forEach(q => { q.visited = q.n === n; q.meta = {submitted: false}; });
+      exam = {...parsed, started_at: Math.floor(Date.now() / 1000), ends_at: null, current: n, ended: false};
+      return studyView();
+    }),
+    studyLeave: () => exclusive(() => { study.current = null; exam = null; return studyView(); }),
+    studyHint: () => exclusive(() => studyStep('hint')),
+    studySubmit: () => exclusive(() => studyStep('submit')),
+    studyGiveup: () => exclusive(() => studyStep('giveup')),
   };
+  const study = {current: null, items: {}, log: []};
+  function studyStep(kind) {
+    const it = study.items[study.current]; if (!it) throw Error('진행 중인 스터디 문제가 없습니다.');
+    let text, ended = false;
+    if (kind === 'hint') { it.hint_level += 1; ended = it.hint_level >= 4; text = ended ? '목업 정답 공개: 모범 답안과 해설이 여기에 나옵니다. (힌트 4/4)' : `목업 힌트 ${it.hint_level}단계입니다. (힌트 ${it.hint_level}/4)`; }
+    else if (kind === 'submit') { it.attempts += 1; ended = it.attempts >= 2; text = ended ? '목업 채점: 전부 맞았습니다. 실전 피드백이 여기에 나옵니다.' : '목업 채점: 점수 1/3. 남은 항목이 있습니다. (힌트 1/4)'; }
+    else { ended = true; text = '목업 해설: 모범 답안과 해설이 여기에 나옵니다.'; }
+    it.feed.push({kind, text});
+    if (ended) {
+      study.log.push({n: study.current, result: {giveup: '포기', hint: '정답 공개'}[kind] || '맞음', hint_level: it.hint_level});
+      delete study.items[study.current]; study.current = null; exam = null;
+    }
+    return {text, ended, study: studyView()};
+  }
+  function studyView() {
+    const parsed = parseFile(example), it = study.items[study.current];
+    const problems = parsed.problems.map(p => {
+      const done = study.log.filter(l => l.n === p.n), last = done.at(-1);
+      return {n: p.n, domain: p.domain, weight: p.weight, title: p.text.split('\n')[0].slice(0, 100),
+              status: study.items[p.n] ? '풀이 중' : null, record: last ? {done: done.length, last: last.result, hint_level: last.hint_level} : null};
+    });
+    const p = parsed.problems[study.current - 1];
+    const current = it && p ? {id: `mock-q${p.n}`, file: 'mock-01.md', n: p.n, domain: p.domain, weight: p.weight, text: p.text,
+      host: p.host, context: p.context, contexts: p.contexts || {[p.host]: p.context}, hint_level: it.hint_level, attempts: it.attempts, feed: [...it.feed]} : null;
+    return copy({exams: [{file: 'mock-01.md', title: parsed.title, problems}], current, exam_running: false});
+  }
   return api;
 })();
