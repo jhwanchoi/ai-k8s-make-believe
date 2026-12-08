@@ -104,6 +104,9 @@ python3 simulator/server.py --practice ~/cka-practice   # open http://127.0.0.1:
 - Every call uses Claude, about $0.02–0.03 per command. The default model is Sonnet; change it with `--model`.
 - The server listens on 127.0.0.1 only and never sends answer or setup files to the browser before the exam ends.
 - Opening `simulator/static/` with any static server gives a mock with fixed responses.
+- Two modes on the start screen:
+  - **Mock exam**: a timed exam (set minutes to `0` for no time limit). There are no hints, and every question is graded when the exam ends.
+  - **Study**: pick one question from an exam file and solve it with no time limit. Use the step-by-step hints (search terms, then direction, then location, then the answer) and grade it right away. Unfinished questions stay in `.cka/study/` so you can come back to them.
 
 <details>
 <summary>Use a real Firefox for docs (Docker)</summary>

@@ -503,7 +503,7 @@
   $('jump').onchange = () => goto(Number($('jump').value));
   document.addEventListener('keydown', e => {
     if (e.altKey && e.shiftKey && e.code === 'KeyT' && !$('exam').hidden && !$('end-dialog').open) { e.preventDefault(); terminals.switchTerminal(); return; }
-    if (!e.altKey || !['ArrowLeft', 'ArrowRight'].includes(e.key) || $('exam').hidden || $('end-dialog').open) return;
+    if (!exam || !e.altKey || !['ArrowLeft', 'ArrowRight'].includes(e.key) || $('exam').hidden || $('end-dialog').open) return; // 스터디 모드는 exam 이 없다
     if (['TEXTAREA', 'INPUT', 'SELECT'].includes(e.target?.tagName)) return;
     e.preventDefault(); goto(exam.current + (e.key === 'ArrowRight' ? 1 : -1));
   });
@@ -531,4 +531,5 @@
   window.addEventListener('storage', e => { if (eventLog && (e.key === eventLog.key || e.key === null)) eventLog.checkOwner(); });
   $('download-exam-log').onclick = $('download-report-log').onclick = () => eventLog?.download();
   resumeUI.refresh();
+  if (window.StudyUI && api.study) window.StudyUI.init({api, terminals, desktop, screen, notice});
 })();

@@ -36,6 +36,13 @@
     submit: () => call('POST', '/api/submit', {}),
     endExam: () => call('POST', '/api/exam/end', {}),
     retro: () => call('POST', '/api/exam/retro', {}),
+    // 스터디 모드: 문항 하나씩, 시간 제한 없음 (플러그인 cka-load · cka-hint · cka-submit · cka-giveup)
+    study: () => call('GET', '/api/study'),
+    studyStart: ({file, n}) => call('POST', '/api/study/start', {file, n}),
+    studyLeave: () => call('POST', '/api/study/leave', {}),
+    studyHint: () => call('POST', '/api/study/hint', {}),
+    studySubmit: () => call('POST', '/api/study/submit', {}),
+    studyGiveup: () => call('POST', '/api/study/giveup', {}),
     // Replay stays in the browser (commands are never re-run); the server must still hold the same exam.
     resumeExam: async ({log}) => {
       const restored = window.ExamLog.replay(log);

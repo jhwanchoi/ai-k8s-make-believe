@@ -44,7 +44,8 @@ CMD_PROMPT = REPO / "simulator" / "cmd-prompt.md"
 RETRO_PROMPT = REPO / "simulator" / "retro-prompt.md"
 KUBECTL_REFS = REPO / "skills" / "cka-rules" / "references" / "kubectl"
 CHANGE_ROOTS = ("clusters", "hosts", "meta")
-TIMEOUT = {"cmd": 600, "start": 1200, "goto": 900, "submit": 600, "end": 1800, "retro": 600}
+TIMEOUT = {"cmd": 600, "start": 1200, "goto": 900, "submit": 600, "end": 1800, "retro": 600,
+           "load": 1200, "hint": 600, "giveup": 600}
 
 
 # ---------- 파일 형식 ----------
@@ -70,6 +71,15 @@ def parse_problems(text):
     if sum(p["weight"] for p in problems) != 100:
         raise ValueError("문항 배점의 합은 100이어야 합니다.")
     return {"title": title[1], "problems": problems}
+
+
+def problem_title(text):
+    """목록에 보일 한 줄. 첫 줄의 "Question:" 같은 머리말은 떼고, 남는 게 없으면 다음 줄을 쓴다."""
+    for line in text.splitlines():
+        line = re.sub(r"^\s*(question|문제)\s*\d*\s*[:.]?\s*", "", line.strip(), flags=re.I)
+        if line:
+            return line[:100]
+    return ""
 
 
 def parse_answers(text):
@@ -479,6 +489,89 @@ class Exams:
         return {"files": sorted(state.get("hosts", {}).get(host, {}).get("files", {})),
                 "objects": sorted(cluster.get("objects", {})), "nodes": sorted(cluster.get("nodes", {}))}
 
+    # ---------- 스터디 모드 ----------
+    # 문제 하나는 .cka/<id>/ (지금 푸는 것) · .cka/study/<id>/ (풀다 둔 것) · .cka/archive/<id>/ (끝난 것) 중 한 곳에 있다.
+    # 어느 시험 파일의 몇 번인지는 state.json 의 meta.source = {exam, n}. 끝난 문제는 .cka/study-log.jsonl 에 한 줄.
+
+    def study_current(self):
+        """스터디로 푸는 중인 문제 {id, exam, n, meta}. 모의고사 중이거나 스터디 문제가 아니면 None."""
+        if self.plugin_exam():
+            return None
+        try:
+            pid = (self.cka / "current").read_text().strip()
+        except OSError:
+            return None
+        meta = self._json(self.cka / pid / "state.json", {}).get("meta", {}) if pid and "/" not in pid else {}
+        src = meta.get("source") or {}
+        if meta.get("mode") != "practice" or not src.get("exam") or not isinstance(src.get("n"), int):
+            return None
+        return {"id": pid, "exam": Path(src["exam"]).name, "n": src["n"], "meta": meta}
+
+    def parked(self):
+        """풀다 둔 문제 {(시험 파일 이름, n): id}."""
+        out = {}
+        for state in sorted((self.cka / "study").glob("*/state.json")):
+            src = self._json(state, {}).get("meta", {}).get("source") or {}
+            if src.get("exam") and isinstance(src.get("n"), int):
+                out[(Path(src["exam"]).name, src["n"])] = state.parent.name
+        return out
+
+    def study_log(self):
+        try:
+            lines = (self.cka / "study-log.jsonl").read_text().splitlines()
+        except OSError:
+            return []
+        out = []
+        for line in lines:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+        return out
+
+    def feed(self, pid):
+        """문제에 쌓인 힌트 · 채점 결과. 문제 폴더를 옮겨도 같이 간다."""
+        for base in (self.cka, self.cka / "study", self.cka / "archive"):
+            path = base / pid / "study-feed.jsonl"
+            if path.exists():
+                return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        return []
+
+    def study(self):
+        """스터디 화면용: 시험 파일마다 문항 목록 + 기록, 그리고 푸는 중인 문제. 풀이 · 환경 · answer-key 는 담지 않는다."""
+        records = {}
+        for r in self.study_log():
+            rec = records.setdefault((r.get("exam"), r.get("n")), {"done": 0, "last": None, "at": None})
+            rec["done"] += 1
+            rec["last"], rec["at"], rec["hint_level"] = r.get("result"), r.get("at"), r.get("hint_level")
+        parked, cur = self.parked(), self.study_current()
+        exams = []
+        for path in sorted((self.practice / "exams").glob("*.md")):
+            if path.name.endswith((".answers.md", ".setup.md")):
+                continue
+            try:
+                parsed = parse_problems(path.read_text())
+            except (ValueError, OSError):
+                continue
+            problems = []
+            for p in parsed["problems"]:
+                key = (path.name, p["n"])
+                status = "풀이 중" if key in parked or (cur and (cur["exam"], cur["n"]) == key) else None
+                problems.append({"n": p["n"], "domain": p["domain"], "weight": p["weight"],
+                                 "title": problem_title(p["text"]), "status": status, "record": records.get(key)})
+            exams.append({"file": path.name, "title": parsed["title"], "problems": problems})
+        current = None
+        if cur:
+            p = next((p for p in parse_problems(exam_file(self.practice, cur["exam"]).read_text())["problems"]
+                      if p["n"] == cur["n"]), None)
+            m = cur["meta"]
+            host, ctx = m.get("host", "controlplane"), m.get("context", "k8s-c1")
+            current = {"id": cur["id"], "file": cur["exam"], "n": cur["n"], "domain": p and p["domain"],
+                       "weight": p and p["weight"], "text": p and p["text"], "host": host, "context": ctx,
+                       "contexts": {host: ctx}, "hint_level": int(m.get("hint_level") or 0),
+                       "attempts": int(m.get("attempts") or 0), "feed": self.feed(cur["id"])}
+        return {"exams": exams, "current": current, "exam_running": bool(self.plugin_exam())}
+
     def report(self):
         """종료 뒤에만 부른다. 마지막 차시 기록 + 풀이 파일(있으면)."""
         meta = self.meta()
@@ -695,6 +788,8 @@ def make_handler(practice, claude, exams, port, browser_url=None):
                 return self._json(200, exams.summary())
             if self.path == "/api/exams":
                 return self._json(200, exams.list())
+            if self.path == "/api/study":
+                return self._json(200, exams.study())
             if self.path == "/api/attempts":
                 return self._json(200, {"lines": exams.attempt_lines()})
             if self.path.startswith("/api/exam-file"):
@@ -734,7 +829,10 @@ def make_handler(practice, claude, exams, port, browser_url=None):
                 return
             routes = {"/api/exam/start": self.start, "/api/exam/goto": self.goto, "/api/submit": self.submit,
                       "/api/exam/end": self.end, "/api/cmd": self.cmd, "/api/file": self.save,
-                      "/api/attempts/reset": self.reset_attempts, "/api/exam/abort": self.abort, "/api/exam/retro": self.retro}
+                      "/api/attempts/reset": self.reset_attempts, "/api/exam/abort": self.abort, "/api/exam/retro": self.retro,
+                      "/api/study/start": self.study_start, "/api/study/leave": self.study_leave,
+                      "/api/study/hint": self.study_hint, "/api/study/submit": self.study_submit,
+                      "/api/study/giveup": self.study_giveup}
             route = routes.get(self.path)
             if not route:
                 return self._json(404, {"error": "not found"})
@@ -753,10 +851,104 @@ def make_handler(practice, claude, exams, port, browser_url=None):
                 raise ValueError("진행 중인 시험이 없습니다.")
             return meta
 
+        def _active(self):
+            """명령 · 편집기를 받을 수 있는지: 진행 중인 모의고사(그 meta), 또는 스터디 문제(시간 제한 없음, 빈 meta)."""
+            meta = exams.meta()
+            if meta and not meta.get("ended") and exams.plugin_exam():
+                return meta
+            if exams.study_current():
+                return {}
+            raise ValueError("진행 중인 시험이나 스터디 문제가 없습니다.")
+
+        # ---------- 스터디 모드: 플러그인 연습 흐름(cka-load · cka-hint · cka-submit · cka-giveup) ----------
+
+        def _park(self, cur):
+            """풀던 스터디 문제를 .cka/study/<id>/ 로 옮겨 둔다(지우지 않음). 다시 고르면 그대로 이어 푼다."""
+            cka = practice / ".cka"
+            (cka / "study").mkdir(exist_ok=True)
+            (cka / cur["id"]).rename(cka / "study" / cur["id"])
+            (cka / "current").unlink(missing_ok=True)
+            claude.forget()
+
+        def study_start(self, body):
+            if exams.plugin_exam():
+                raise ValueError("진행 중인 모의고사가 있습니다. 먼저 끝내거나 버리세요.")
+            name, n = exam_file(practice, body.get("file")).name, body.get("n")
+            path = practice / "exams" / name
+            if not path.exists():
+                raise ValueError("문제 파일을 찾지 못했습니다.")
+            if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= len(parse_problems(path.read_text())["problems"]):
+                raise ValueError("문항 번호가 범위를 벗어났습니다.")
+            cka = practice / ".cka"
+            cur = exams.study_current()
+            if cur and (cur["exam"], cur["n"]) == (name, n):
+                return self._json(200, exams.study())
+            if cur:
+                self._park(cur)
+            elif (cka / "current").exists():
+                raise ValueError("Claude Code 에서 푸는 문제가 있습니다(.cka/current). 먼저 끝내거나 정리하세요.")
+            pid = exams.parked().get((name, n))
+            claude.forget()  # 문제마다 새 세션
+            if pid:
+                (cka / "study" / pid).rename(cka / pid)
+                (cka / "current").write_text(pid + "\n")
+            else:
+                claude.run("load", f"{PLUGIN}cka-load exams/{name} Q{n}")
+                pid = (cka / "current").read_text().strip() if (cka / "current").exists() else ""
+                if not pid or not (cka / pid / "state.json").exists():
+                    raise RuntimeError("문제를 열지 못했습니다(.cka/current 없음).")
+                # grader 가 빠뜨려도 스터디 문제로 알아보게 출처를 남긴다
+                state = json.loads((cka / pid / "state.json").read_text())
+                m = state.setdefault("meta", {})
+                if m.get("source") != {"exam": f"exams/{name}", "n": n} or m.get("mode") != "practice":
+                    m["source"], m["mode"] = {"exam": f"exams/{name}", "n": n}, "practice"
+                    (cka / pid / "state.json").write_text(json.dumps(state, ensure_ascii=False, indent=1))
+            self._json(200, exams.study())
+
+        def study_leave(self, body):
+            cur = exams.study_current()
+            if cur:
+                self._park(cur)
+            self._json(200, exams.study())
+
+        def _study_call(self, kind, command):
+            """힌트 · 채점 · 포기 한 번. 반환값을 문제의 기록(study-feed.jsonl)에 쌓고, 문제가 끝났으면 study-log 에 한 줄."""
+            cur = exams.study_current()
+            if not cur:
+                raise ValueError("진행 중인 스터디 문제가 없습니다.")
+            cka = practice / ".cka"
+            text = claude.run(kind, f"{PLUGIN}{command}")
+            ended = not (cka / cur["id"]).exists()
+            home = (cka / "archive" / cur["id"]) if ended else (cka / cur["id"])
+            meta = exams._json(home / "state.json", {}).get("meta", {}) if home.exists() else {}
+            if home.exists():
+                with open(home / "study-feed.jsonl", "a") as feed:
+                    feed.write(json.dumps({"at": int(time.time()), "kind": kind, "text": text}, ensure_ascii=False) + "\n")
+            if ended:
+                result = {"giveup": "포기", "hint": "정답 공개"}.get(kind, "맞음")
+                with open(cka / "study-log.jsonl", "a") as log:
+                    log.write(json.dumps({"at": int(time.time()), "exam": cur["exam"], "n": cur["n"], "id": cur["id"],
+                                          "result": result, "attempts": int(meta.get("attempts") or 0),
+                                          "hint_level": int(meta.get("hint_level") or 0)}, ensure_ascii=False) + "\n")
+                claude.forget()
+            self._json(200, {"text": text, "ended": ended, "study": exams.study()})
+
+        def study_hint(self, body):
+            self._study_call("hint", "cka-hint")
+
+        def study_submit(self, body):
+            self._study_call("submit", "cka-submit")
+
+        def study_giveup(self, body):
+            self._study_call("giveup", "cka-giveup")
+
         def start(self, body):
             minutes = body.get("minutes")
             if not isinstance(minutes, int) or isinstance(minutes, bool) or not 0 <= minutes <= 360:
                 raise ValueError("시험 시간은 0~360분 정수로 입력하세요(0 = 시간 제한 없음).")
+            study = exams.study_current()
+            if study:
+                self._park(study)  # 풀던 스터디 문제는 지우지 않고 옮겨 둔다
             if exams.plugin_exam() or (practice / ".cka" / "current").exists():
                 raise ValueError("연습 폴더에 진행 중인 문제나 시험이 있습니다. 먼저 끝내거나 정리하세요.")
             file = body.get("file") or {}
@@ -891,7 +1083,7 @@ def make_handler(practice, claude, exams, port, browser_url=None):
         def _fill(self, host, path):
             """편집기로 연 파일이 `<text: 설명>` 이면 `cat <경로>` 명령과 같은 Claude 호출로 실제 내용을 지어 state 에 저장한다.
             명령 수와 history 는 바꾸지 않는다(사용자가 친 명령이 아니다). 그 host 의 files 를 돌려준다."""
-            self._running()
+            self._active()
             if not claude.lock.acquire(blocking=False):
                 raise ValueError("다른 요청을 처리 중입니다.")
             try:
@@ -918,7 +1110,7 @@ def make_handler(practice, claude, exams, port, browser_url=None):
 
         def save(self, body):
             """편집기 저장(:w, Ctrl+O). Claude 없이 state.json 에 바로 쓰고 history 에 남긴다."""
-            meta = self._running()
+            meta = self._active()
             if time.time() >= (meta.get("ends_at") or float("inf")):
                 raise ValueError("시험 시간이 끝났습니다. 시험을 종료하세요.")
             host, text, editor = body.get("host"), body.get("text"), body.get("editor") or "vim"
@@ -943,7 +1135,7 @@ def make_handler(practice, claude, exams, port, browser_url=None):
         def cmd(self, body):
             """명령 하나: Claude 한 번(도구 없음)으로 <output> 을 흘리고, 끝나면 <changes> 를 코드로 state.json 에 적용한다.
             local_output 이 오면(브라우저 command-check 가 잡은 오타) Claude 없이 기록만 한다."""
-            meta = self._running()
+            meta = self._active()
             if time.time() >= (meta.get("ends_at") or float("inf")):
                 raise ValueError("시험 시간이 끝났습니다. 시험을 종료하세요.")
             text, terminal, host, local = body.get("text"), body.get("terminal"), body.get("host"), body.get("local_output")
@@ -1040,6 +1232,8 @@ def _selftest():
     ])
     assert session == "s1" and result["result"].endswith("```"), (session, result)
     assert parse_stream([]) == (None, None)
+    assert problem_title("Question:\nA user deleted it") == "A user deleted it" and problem_title("Question HPA\nx") == "HPA"
+    assert problem_title("Fix a CrashLoopBackOff Deployment\n\nbody") == "Fix a CrashLoopBackOff Deployment"
 
     for url, want in [("https://kubernetes.io/docs/concepts/", True), ("https://kubernetes.io/ko/docs/x", True),
                       ("https://kubernetes.io/zh-cn/docs/", True), ("https://kubernetes.io/blog/2024/", True),
@@ -1237,7 +1431,91 @@ def _selftest():
         finally:
             srv.shutdown()
             srv.server_close()
+    _selftest_study()
     print("selftest ok")
+
+
+def _selftest_study():
+    """스터디 모드: 출제 · 시간 검사 없는 저장 · 힌트 · 다른 문항으로 옮겨 두기 · 이어 풀기 · 포기 기록. Claude 는 가짜."""
+    import socket
+    import urllib.error
+    import urllib.request
+    with tempfile.TemporaryDirectory() as tmp:
+        practice = Path(tmp)
+        cka = practice / ".cka"
+        (practice / "exams").mkdir()
+        cka.mkdir()
+        (practice / "exams" / "s.md").write_text("# S\n\n## Q1\ndomain: Storage\nweight: 50\n\nMake a PVC\n\n"
+                                                  "## Q2\ndomain: Workloads\nweight: 50\n\nMake a Pod\n")
+        (practice / "exams" / "s.answers.md").write_text("SECRET-SOLUTION")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        fake, calls = Claude(practice, "sonnet"), []
+
+        def run(kind, prompt, on_line=None):
+            calls.append(prompt)
+            pid = (cka / "current").read_text().strip() if (cka / "current").exists() else ""
+            if kind == "load":
+                n = int(prompt.rsplit("Q", 1)[1])
+                pid = f"q0{n}-x"
+                (cka / pid).mkdir()
+                (cka / pid / "state.json").write_text(json.dumps({"meta": {"mode": "practice", "user": "root", "cwd": "/root"},
+                                                                  "hosts": {"cp": {"files": {}}}}))
+                (cka / pid / "answer-key.md").write_text("SECRET-ANSWER")
+                (cka / "current").write_text(pid)
+                return "출제"
+            state = json.loads((cka / pid / "state.json").read_text())
+            state["meta"]["hint_level"] = int(state["meta"].get("hint_level") or 0) + 1
+            (cka / pid / "state.json").write_text(json.dumps(state))
+            if kind == "giveup":
+                (cka / "archive").mkdir(exist_ok=True)
+                (cka / pid).rename(cka / "archive" / pid)
+                (cka / "current").unlink()
+                return "해설"
+            return "힌트 1/4"
+        fake.run = run
+        srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(practice, fake, Exams(practice), port))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{port}"
+        post = lambda path, body: json.loads(urllib.request.urlopen(urllib.request.Request(
+            f"{base}{path}", method="POST", headers={"Content-Type": "application/json", "X-Sim": "1"},
+            data=json.dumps(body).encode())).read())
+        try:
+            got = json.loads(urllib.request.urlopen(f"{base}/api/study").read())
+            assert got["current"] is None and [p["n"] for p in got["exams"][0]["problems"]] == [1, 2]
+            got = post("/api/study/start", {"file": "s.md", "n": 1})
+            assert calls[-1].endswith("cka-load exams/s.md Q1") and got["current"]["n"] == 1 and got["current"]["text"] == "Make a PVC"
+            assert json.loads((cka / "q01-x" / "state.json").read_text())["meta"]["source"] == {"exam": "exams/s.md", "n": 1}
+            # 모의고사가 없어도 편집기 저장(시간 검사 없음)이 된다
+            assert post("/api/file", {"host": "cp", "path": "a.yaml", "text": "x\n", "editor": "vim"})["path"] == "/root/a.yaml"
+            got = post("/api/study/hint", {})
+            assert got["text"] == "힌트 1/4" and not got["ended"] and got["study"]["current"]["hint_level"] == 1
+            # 다른 문항을 고르면 풀던 문제는 .cka/study/ 로 옮겨 두고, 다시 고르면 출제 없이 이어 푼다
+            post("/api/study/start", {"file": "s.md", "n": 2})
+            assert (cka / "study" / "q01-x" / "state.json").exists() and (cka / "current").read_text().strip() == "q02-x"
+            loads = len(calls)
+            got = post("/api/study/start", {"file": "s.md", "n": 1})
+            assert len(calls) == loads and got["current"]["id"] == "q01-x" and len(got["current"]["feed"]) == 1
+            assert (cka / "study" / "q02-x").exists()
+            assert [p["status"] for p in got["exams"][0]["problems"]] == ["풀이 중", "풀이 중"]
+            got = post("/api/study/giveup", {})
+            assert got["ended"] and got["text"] == "해설" and got["study"]["current"] is None
+            log = [json.loads(line) for line in (cka / "study-log.jsonl").read_text().splitlines()]
+            assert log == [{**log[0], "exam": "s.md", "n": 1, "id": "q01-x", "result": "포기", "hint_level": 2}]
+            rec = got["study"]["exams"][0]["problems"][0]["record"]
+            assert rec["done"] == 1 and rec["last"] == "포기" and len(Exams(practice).feed("q01-x")) == 2
+            assert "SECRET" not in json.dumps(got, ensure_ascii=False)
+            # 모의고사 중에는 스터디를 시작하지 않는다
+            (cka / "exam.json").write_text(json.dumps({"problems": []}))
+            try:
+                post("/api/study/start", {"file": "s.md", "n": 2})
+                raise AssertionError("모의고사 중 스터디 시작은 거부해야 한다")
+            except urllib.error.HTTPError as e:
+                assert e.code == 400
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

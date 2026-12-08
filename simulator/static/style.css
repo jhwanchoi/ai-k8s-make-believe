@@ -228,3 +228,25 @@ button:focus-visible,#exam-list label:has(input:focus-visible){outline:2px solid
 .term-editor-body .cm-panels{background:#050505;color:#eee;border-top:0}
 .term-editor-body .cm-vim-panel,.term-editor-body .cm-vim-panel input{color:#eee;background:#050505;caret-color:#eee}
 .term-editor-body .cm-vim-panel input{padding:0;margin:0}.term-editor-body .cm-vim-panel{padding:0 2px}
+.mode-switch{display:flex;gap:0;margin-bottom:18px}
+.mode-switch button{flex:1;border-radius:0;padding:10px}
+.mode-switch button:first-child{border-radius:4px 0 0 4px}
+.mode-switch button:last-child{border-radius:0 4px 4px 0}
+.mode-switch button[aria-pressed="true"]{background:#246aa8;color:#fff;border-color:#246aa8}
+.study-problems{list-style:none;padding:0;margin:8px 0}
+.study-problems li{display:grid;grid-template-columns:36px 1fr auto auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+.study-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.study-record{font-size:12px;color:#566675;white-space:nowrap}
+.study-record[data-state="doing"]{color:#9a6700;font-weight:700}
+.study-record[data-state="맞음"]{color:#1f7a3a;font-weight:700}
+.study-record[data-state="포기"],.study-record[data-state="정답 공개"]{color:#a21f2b}
+.study-warning{color:#a21f2b}
+.study-tools .actions{margin-top:0}
+#study-status{font-size:13px;color:#354967;min-height:1.6em}
+#study-status.loading::before{content:"⟳ ";display:inline-block}
+.study-feed{margin-top:16px;display:flex;flex-direction:column;gap:10px}
+.study-entry{border:1px solid var(--line);border-left:4px solid #246aa8;border-radius:4px;padding:8px 12px;background:#f8fafc}
+.study-entry.submit{border-left-color:#1f7a3a}
+.study-entry.giveup{border-left-color:#a21f2b}
+.study-entry h3{margin:0 0 6px;font-size:13px}
+.study-entry pre{white-space:pre-wrap;word-break:break-word;margin:0;font:13px/1.6 inherit}
